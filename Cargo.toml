@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/image", "crates/cli"]
+members = ["crates/image", "crates/symbols", "crates/cli"]
 
 [workspace.package]
 edition = "2024"
@@ -19,3 +19,5 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 tracing = "0.1"
+yaxpeax-arch = "0.3"
+yaxpeax-arm = "0.5"

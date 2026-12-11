@@ -24,7 +24,32 @@ fn parses_inspect_and_completions_commands() {
                 Some(PathBuf::from("/tmp/out.jsonl"))
             );
         }
-        Command::Completions { .. } => panic!("expected Inspect"),
+        Command::Disasm { .. } | Command::Completions { .. } => panic!("expected Inspect"),
+    }
+
+    let disasm = Cli::try_parse_from([
+        "bun-aot-decompile",
+        "disasm",
+        "/tmp/sample-aot",
+        "--function",
+        "0x100",
+        "--stats",
+        "--json",
+    ])
+    .expect("disasm args parse");
+    match disasm.command {
+        Command::Disasm {
+            exe,
+            function,
+            stats,
+            json,
+        } => {
+            assert_eq!(exe, PathBuf::from("/tmp/sample-aot"));
+            assert_eq!(function.as_deref(), Some("0x100"));
+            assert!(stats);
+            assert!(json);
+        }
+        _ => panic!("expected Disasm"),
     }
 
     let comp = Cli::try_parse_from(["bun-aot-decompile", "completions", "zsh"])

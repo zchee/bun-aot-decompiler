@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 bun-aot-image = { path = "../image" }
+bun-aot-symbols = { path = "../symbols" }
 clap.workspace = true
 clap_complete.workspace = true
 indicatif.workspace = true
