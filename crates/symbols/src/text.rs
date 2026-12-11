@@ -1,7 +1,5 @@
 //! String, identifier, coded text, and site-name decoding for `BUNAOT01` images.
 
-use std::sync::OnceLock;
-
 use bun_aot_image::{AotImage, ImageForm, ImageSection, coded_texts::CodedTexts};
 
 use crate::error::SymbolsError;
@@ -47,8 +45,7 @@ pub struct ImageTextResolver<'a> {
     form: ImageForm,
     end_of_identifiers: u32,
     string_words: &'a [u8],
-    coded_texts: Option<CodedTexts<'a>>,
-    decoded_coded_texts: OnceLock<Vec<Vec<u8>>>,
+    decoded_coded_texts: Vec<Vec<u8>>,
     listed_strings: &'a [u8],
     text: &'a [u8],
     identifiers: &'a [u8],
@@ -76,13 +73,17 @@ impl<'a> ImageTextResolver<'a> {
             ));
         }
         let (string_words, coded_slice) = strings_section.split_at(string_words_bytes);
-        let coded_texts = if numbers.number_of_coded_texts > 0 {
-            Some(CodedTexts::parse(
-                coded_slice,
-                numbers.number_of_coded_texts as usize,
-            )?)
+        // Decode `CodedTexts` eagerly before any worker pool uses `resolve_string`, avoiding
+        // `OnceLock` + `rayon` thread-pool starvation under concurrent catalog construction.
+        let decoded_coded_texts = if numbers.number_of_coded_texts > 0 {
+            let coded = CodedTexts::parse(coded_slice, numbers.number_of_coded_texts as usize)?;
+            coded
+                .decode_all_parallel()?
+                .into_iter()
+                .map(|entry| entry.bytes)
+                .collect()
         } else {
-            None
+            Vec::new()
         };
 
         let identifiers_section = image.section_bytes(ImageSection::Identifiers);
@@ -118,8 +119,7 @@ impl<'a> ImageTextResolver<'a> {
             form,
             end_of_identifiers,
             string_words,
-            coded_texts,
-            decoded_coded_texts: OnceLock::new(),
+            decoded_coded_texts,
             listed_strings: image.section_bytes(ImageSection::LongStrings),
             text: image.section_bytes(ImageSection::Text),
             identifiers: &identifiers_section[..id_count],
@@ -294,20 +294,9 @@ impl<'a> ImageTextResolver<'a> {
     }
 
     fn decode_coded_text(&self, index: usize) -> Option<String> {
-        let coded = self.coded_texts.as_ref()?;
-        let decoded_all = self.decoded_coded_texts.get_or_init(|| {
-            coded
-                .decode_all_parallel()
-                .map(|items| items.into_iter().map(|d| d.bytes).collect())
-                .unwrap_or_default()
-        });
-        if let Some(bytes) = decoded_all.get(index) {
-            return Some(bytes.iter().map(|&b| char::from(b)).collect());
-        }
-        coded
-            .decode_at(index)
-            .ok()
-            .map(|bytes| bytes.into_iter().map(char::from).collect())
+        self.decoded_coded_texts
+            .get(index)
+            .map(|bytes| bytes.iter().map(|&b| char::from(b)).collect())
     }
 
     fn read_listed_string(&self, word_index: usize) -> Option<(u32, u32)> {
