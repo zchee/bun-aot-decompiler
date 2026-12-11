@@ -1,4 +1,4 @@
-//! CLI entrypoint (`bun-aot-decompile`) for inspecting format-5 Bun AOT executables and
+//! CLI entrypoint (`bun-aot-decompiler`) for inspecting format-5 Bun AOT executables and
 //! generating shell completions.
 
 use std::fs::File;
@@ -19,10 +19,10 @@ use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
 use indicatif::ProgressBar;
 
-/// Command-line interface for `bun-aot-decompile`.
+/// Command-line interface for `bun-aot-decompiler`.
 #[derive(Debug, Parser)]
 #[command(
-    name = "bun-aot-decompile",
+    name = "bun-aot-decompiler",
     version,
     about = "Inspect and decode format-5 Bun AOT standalone executables"
 )]
@@ -117,7 +117,7 @@ fn run(cli: Cli) -> Result<()> {
         ),
         Command::Completions { shell } => {
             let mut cmd = Cli::command();
-            clap_complete::generate(shell, &mut cmd, "bun-aot-decompile", &mut io::stdout());
+            clap_complete::generate(shell, &mut cmd, "bun-aot-decompiler", &mut io::stdout());
             Ok(())
         }
     }

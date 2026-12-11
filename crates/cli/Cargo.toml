@@ -6,7 +6,7 @@ rust-version.workspace = true
 autobins = false
 
 [[bin]]
-name = "bun-aot-decompile"
+name = "bun-aot-decompiler"
 path = "src/main.rs"
 
 [dependencies]

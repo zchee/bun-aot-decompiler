@@ -1,6 +1,6 @@
 # bun-aot-decompiler
 
-`bun-aot-decompile` is a Rust command-line tool for analyzing and decompiling executables produced with `bun build --compile --aot`. It parses format-5 `BUNAOT01` images embedded in Mach-O, ELF, and PE carriers, resolves function metadata, constant pools, strings, identifiers, stub targets, and runtime operations, and lifts AArch64 machine code into readable pseudo-JavaScript backed by emitter-level pattern tables.
+`bun-aot-decompiler` is a Rust command-line tool for analyzing and decompiling executables produced with `bun build --compile --aot`. It parses format-5 `BUNAOT01` images embedded in Mach-O, ELF, and PE carriers, resolves function metadata, constant pools, strings, identifiers, stub targets, and runtime operations, and lifts AArch64 machine code into readable pseudo-JavaScript backed by emitter-level pattern tables.
 
 ## Installation and Usage
 
@@ -13,23 +13,23 @@ cargo build --release -p bun-aot-cli
 Subcommands:
 
 ```zsh
-bun-aot-decompile inspect <executable> [--json] [--emit-stored-strings-jsonl <path>]
-bun-aot-decompile disasm <executable> [--function <name|index|addr>] [--stats] [--json]
-bun-aot-decompile decompile <executable> --out <dir> [--function <name|index|addr>] [--eval-source <path>] [--json]
-bun-aot-decompile completions <shell>
+bun-aot-decompiler inspect <executable> [--json] [--emit-stored-strings-jsonl <path>]
+bun-aot-decompiler disasm <executable> [--function <name|index|addr>] [--stats] [--json]
+bun-aot-decompiler decompile <executable> --out <dir> [--function <name|index|addr>] [--eval-source <path>] [--json]
+bun-aot-decompiler completions <shell>
 ```
 
 Shell completions:
 
 ```zsh
 # zsh
-eval "$(bun-aot-decompile completions zsh)"
+eval "$(bun-aot-decompiler completions zsh)"
 
 # bash
-eval "$(bun-aot-decompile completions bash)"
+eval "$(bun-aot-decompiler completions bash)"
 
 # fish
-bun-aot-decompile completions fish | source
+bun-aot-decompiler completions fish | source
 ```
 
 ## Scope and Layout
@@ -38,7 +38,7 @@ bun-aot-decompile completions fish | source
 - `crates/symbols` — Parallel `FunctionCatalog` construction, constant-pool and immediate `JSValue`/string/identifier/site-distance resolution, `BUNAOTRT` runtime entries, `StubFamily` / host builtin resolution, and `yaxpeax-arm` AArch64 disassembly (`disasm`).
 - `crates/patterns` — Emitter-backed AArch64 machine-code pattern table keyed by WebKit AOT `IrOpKind`, plus held-out corpus evaluation (`bun-aot-patterns`).
 - `crates/lift` — Structured per-function CFG and value/property/call IR recovery with explicit `proven` vs `inferred` vs verbatim `UnrecognizedAsm` emission (`decompile`).
-- `crates/cli` — `bun-aot-decompile` binary entrypoint (`clap` derive + `clap_complete`).
+- `crates/cli` — `bun-aot-decompiler` binary entrypoint (`clap` derive + `clap_complete`).
 - `corpus/` — Reference corpus programs (`train` and `held_out` suites plus upstream `test/aot` fixtures) and manifest builder.
 - `docs/provenance.md` — Pinned upstream commits (`oven-sh/WebKit` and `oven-sh/bun`), local reference compiler build commands, format-5 binary layout specifications, wall-clock timings, and ground-truth evaluation measurements.
 - `out/` (gitignored) — Local upstream checkouts, compiled ground-truth samples, and verification outputs.

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn parses_inspect_and_completions_commands() {
     let cli = Cli::try_parse_from([
-        "bun-aot-decompile",
+        "bun-aot-decompiler",
         "inspect",
         "/tmp/sample-aot",
         "--json",
@@ -30,7 +30,7 @@ fn parses_inspect_and_completions_commands() {
     }
 
     let decompile = Cli::try_parse_from([
-        "bun-aot-decompile",
+        "bun-aot-decompiler",
         "decompile",
         "/tmp/sample-aot",
         "--out",
@@ -60,7 +60,7 @@ fn parses_inspect_and_completions_commands() {
     }
 
     let disasm = Cli::try_parse_from([
-        "bun-aot-decompile",
+        "bun-aot-decompiler",
         "disasm",
         "/tmp/sample-aot",
         "--function",
@@ -84,7 +84,7 @@ fn parses_inspect_and_completions_commands() {
         _ => panic!("expected Disasm"),
     }
 
-    let comp = Cli::try_parse_from(["bun-aot-decompile", "completions", "zsh"])
+    let comp = Cli::try_parse_from(["bun-aot-decompiler", "completions", "zsh"])
         .expect("completions args parse");
     assert!(matches!(
         comp.command,
@@ -96,7 +96,7 @@ fn parses_inspect_and_completions_commands() {
 fn completions_generates_non_empty_zsh_script() {
     let mut cmd = Cli::command();
     let mut buf = Vec::new();
-    clap_complete::generate(Shell::Zsh, &mut cmd, "bun-aot-decompile", &mut buf);
+    clap_complete::generate(Shell::Zsh, &mut cmd, "bun-aot-decompiler", &mut buf);
     let text = String::from_utf8(buf).expect("valid utf8");
-    assert!(text.contains("#compdef bun-aot-decompile"));
+    assert!(text.contains("#compdef bun-aot-decompiler"));
 }
