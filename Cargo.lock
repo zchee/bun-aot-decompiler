@@ -116,6 +116,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bun-aot-patterns"
+version = "0.1.0"
+dependencies = [
+ "bun-aot-image",
+ "bun-aot-symbols",
+ "clap",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "yaxpeax-arch",
+ "yaxpeax-arm",
+]
+
+[[package]]
 name = "bun-aot-symbols"
 version = "0.1.0"
 dependencies = [
