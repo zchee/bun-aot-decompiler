@@ -1,0 +1,16 @@
+[package]
+name = "bun-aot-lift"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bun-aot-image = { path = "../image" }
+bun-aot-patterns = { path = "../patterns" }
+bun-aot-symbols = { path = "../symbols" }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+yaxpeax-arch.workspace = true
+yaxpeax-arm.workspace = true

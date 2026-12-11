@@ -10,6 +10,10 @@ use bun_aot_image::{
     AotImage, InspectReport, MappedExecutable, StoredStringsSummary, inspect_bytes,
     write_all_stored_strings_jsonl,
 };
+use bun_aot_lift::{
+    DecompileOptions, DecompileReport, ProgramEvalReport, decompile_executable,
+    eval_executable_against_source,
+};
 use bun_aot_symbols::{DisassemblyStats, ImageSymbols};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
@@ -56,6 +60,23 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Lift functions into structured pseudo-JavaScript with provenance and verbatim asm fallback.
+    Decompile {
+        /// Path to the Mach-O, ELF, or PE compiled Bun executable.
+        exe: PathBuf,
+        /// Output directory for chunked pseudo-JS, module files, `facts.jsonl`, and `manifest.json`.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// Select a single function by name, catalog index, or hex code offset (`0x...`).
+        #[arg(long, value_name = "NAME|INDEX|ADDR")]
+        function: Option<String>,
+        /// Evaluate lifted output against a ground-truth `.mjs` source file or directory.
+        #[arg(long, value_name = "PATH")]
+        eval_source: Option<PathBuf>,
+        /// Emit the decompilation (and optional evaluation) report as JSON on stdout.
+        #[arg(long)]
+        json: bool,
+    },
     /// Generate shell completion scripts.
     Completions {
         /// Target shell (`zsh`, `bash`, `fish`, `powershell`, `elvish`).
@@ -81,6 +102,19 @@ fn run(cli: Cli) -> Result<()> {
             stats,
             json,
         } => run_disasm(&exe, function.as_deref(), stats, json),
+        Command::Decompile {
+            exe,
+            out,
+            function,
+            eval_source,
+            json,
+        } => run_decompile(
+            &exe,
+            &out,
+            function.as_deref(),
+            eval_source.as_deref(),
+            json,
+        ),
         Command::Completions { shell } => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "bun-aot-decompile", &mut io::stdout());
@@ -366,6 +400,139 @@ fn print_disasm_stats(out: &mut dyn io::Write, s: &DisassemblyStats) -> io::Resu
     writeln!(out, "Property annots:    {}", s.property_annotations)?;
     writeln!(out, "Instance annots:    {}", s.instance_annotations)?;
     writeln!(out, "Elapsed:            {} ms", s.elapsed_ms)?;
+    Ok(())
+}
+
+fn run_decompile(
+    exe: &Path,
+    out_dir: &Path,
+    function: Option<&str>,
+    eval_source: Option<&Path>,
+    json: bool,
+) -> Result<()> {
+    let mut options = DecompileOptions::new(out_dir);
+    options.function_selector = function.map(ToString::to_string);
+
+    let report = decompile_executable(exe, &options)
+        .with_context(|| format!("failed to decompile {}", exe.display()))?;
+
+    let eval_report = if let Some(src_path) = eval_source {
+        let prog_name = exe
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("program");
+        let ev = eval_executable_against_source(prog_name, exe, src_path)
+            .with_context(|| format!("failed to evaluate against {}", src_path.display()))?;
+        let eval_file = File::create(out_dir.join("eval.json"))
+            .with_context(|| format!("failed to create {}", out_dir.join("eval.json").display()))?;
+        let mut writer = BufWriter::new(eval_file);
+        serde_json::to_writer_pretty(&mut writer, &ev)?;
+        writeln!(writer)?;
+        writer.flush()?;
+        Some(ev)
+    } else {
+        None
+    };
+
+    let mut stdout = io::stdout().lock();
+    if json {
+        if let Some(ev) = &eval_report {
+            let combined = serde_json::json!({
+                "decompile": report,
+                "eval": ev,
+            });
+            serde_json::to_writer_pretty(&mut stdout, &combined)?;
+        } else {
+            serde_json::to_writer_pretty(&mut stdout, &report)?;
+        }
+        writeln!(stdout)?;
+    } else {
+        print_decompile_summary(&mut stdout, &report, eval_report.as_ref())?;
+    }
+    Ok(())
+}
+
+fn print_decompile_summary(
+    out: &mut dyn io::Write,
+    r: &DecompileReport,
+    eval: Option<&ProgramEvalReport>,
+) -> io::Result<()> {
+    for sel in &r.selected_outputs {
+        write!(out, "{}", sel.pseudo_js)?;
+    }
+    writeln!(out, "Executable:         {}", r.executable)?;
+    writeln!(out, "Output dir:         {}", r.out_dir)?;
+    writeln!(out, "Images:             {}", r.image_count)?;
+    writeln!(out, "Functions lifted:   {}", r.total_functions)?;
+    writeln!(out, "Total insns:        {}", r.total_instructions)?;
+    writeln!(
+        out,
+        "Proven insns:       {} ({:.2}%)",
+        r.proven_instructions, r.proven_coverage_pct
+    )?;
+    writeln!(out, "Inferred nodes:     {}", r.inferred_constructs)?;
+    writeln!(out, "Unrecognized insns: {}", r.unrecognized_instructions)?;
+    writeln!(
+        out,
+        "Files written:      chunks={}, modules={}",
+        r.chunks_written, r.modules_written
+    )?;
+    writeln!(
+        out,
+        "Throughput:         {:.1} funcs/sec ({} ms)",
+        r.functions_per_sec, r.elapsed_ms
+    )?;
+    if let Some(ev) = eval {
+        writeln!(out, "--- Evaluation vs source ---")?;
+        writeln!(
+            out,
+            "Strings:            {}/{} (R={:.2}%, P={:.2}%)",
+            ev.strings.true_positives,
+            ev.strings.ground_truth,
+            ev.strings.recall_pct,
+            ev.strings.precision_pct
+        )?;
+        writeln!(
+            out,
+            "Numbers:            {}/{} (R={:.2}%, P={:.2}%)",
+            ev.numbers.true_positives,
+            ev.numbers.ground_truth,
+            ev.numbers.recall_pct,
+            ev.numbers.precision_pct
+        )?;
+        writeln!(
+            out,
+            "Constants (S+N):    {}/{} (R={:.2}%, P={:.2}%)",
+            ev.constants.true_positives,
+            ev.constants.ground_truth,
+            ev.constants.recall_pct,
+            ev.constants.precision_pct
+        )?;
+        writeln!(
+            out,
+            "Call targets/edges: {}/{} (R={:.2}%, P={:.2}%)",
+            ev.call_edges.true_positives,
+            ev.call_edges.ground_truth,
+            ev.call_edges.recall_pct,
+            ev.call_edges.precision_pct
+        )?;
+        writeln!(
+            out,
+            "Props read:         {}/{} (R={:.2}%, P={:.2}%)",
+            ev.properties_read.true_positives,
+            ev.properties_read.ground_truth,
+            ev.properties_read.recall_pct,
+            ev.properties_read.precision_pct
+        )?;
+        writeln!(
+            out,
+            "Props written:      {}/{} (R={:.2}%, P={:.2}%)",
+            ev.properties_written.true_positives,
+            ev.properties_written.ground_truth,
+            ev.properties_written.recall_pct,
+            ev.properties_written.precision_pct
+        )?;
+    }
     Ok(())
 }
 

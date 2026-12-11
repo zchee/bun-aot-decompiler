@@ -1252,10 +1252,13 @@ fn try_match_inline_builtin(
     constants: &ConstantResolver<'_>,
     rare_blocks: &HashMap<u32, RareBlockInfo>,
 ) -> Option<InlineBuiltinMatch> {
-    // Match: `ldr xB, [x26, #builtins..]` followed within 4 insns by `ldr xR, [xB, xI, lsl #3]` + `cbz xR, slow`.
+    // Match: `ldr xB, [x26, #builtins..]` (or `prefix.builtinCells`) followed within 5 insns by `ldr xR, [xB, xI, lsl #3]` + `cbz xR, slow`.
     let di = &insns[idx];
     let (base, disp) = mem_base_disp_of_load(&di.insn)?;
-    if base != 26 || disp < layout.builtins_offset || disp >= layout.builtin_bindings_offset {
+    if base != 26
+        || (disp != layout.prefix_builtin_cells
+            && (disp < layout.builtins_offset || disp >= layout.builtin_bindings_offset))
+    {
         return None;
     }
     let table_reg = reg_index(&di.insn.operands[0])?;
@@ -1307,13 +1310,18 @@ fn try_match_inline_builtin(
                     if let Some((rs, re)) = rare_span {
                         byte_ranges.push((rs, re));
                     }
-                    let detail = if let Some(val) =
-                        local_imms.get(idx_reg as usize).copied().flatten()
-                        && let Ok(id) = u32::try_from(val)
-                        && let Some(name) = constants.resolve_builtin(id)
+                    let detail = if let Some(cell_num) = local_imms
+                        .get(idx_reg as usize)
+                        .copied()
+                        .flatten()
+                        .and_then(|v| u32::try_from(v).ok())
+                        && let Some((_kind, builtin_id, opt_name)) =
+                            constants.resolve_builtin_cell_number(cell_num)
                     {
                         OpDetail::BuiltinName {
-                            name: name.to_string(),
+                            name: opt_name
+                                .map(ToString::to_string)
+                                .unwrap_or_else(|| format!("host_builtin#{builtin_id}")),
                         }
                     } else {
                         OpDetail::None
@@ -1436,6 +1444,34 @@ fn classify_bl_call(
             {
                 return None;
             }
+            if name == "operationAOTFillBuiltinValue"
+                || name == "operationAOTFillWatchedBuiltinValue"
+            {
+                let encoded_opt = regs[10]
+                    .imm
+                    .or(regs[0].imm)
+                    .or(regs[1].imm)
+                    .and_then(|v| u32::try_from(v).ok());
+                let detail = if let Some(encoded) = encoded_opt {
+                    let (_kind, builtin_id, opt_name) =
+                        constants.resolve_encoded_builtin_key(encoded);
+                    OpDetail::BuiltinName {
+                        name: opt_name
+                            .map(ToString::to_string)
+                            .unwrap_or_else(|| format!("host_builtin#{builtin_id}")),
+                    }
+                } else {
+                    OpDetail::RuntimeOp { name: name.clone() }
+                };
+                return Some(MatchedOp {
+                    kind: IrOpKind::Builtin,
+                    form: SpeculationForm::Runtime,
+                    byte_ranges: span,
+                    detail,
+                    pattern_id: "const.builtin.runtime",
+                    emitter_ref: "AOTBuiltinCallEmitter.cpp:492",
+                });
+            }
             let (kind, form) =
                 map_runtime_op_to_ir(name).unwrap_or((IrOpKind::Call, SpeculationForm::Runtime));
             return Some(MatchedOp {
@@ -1520,19 +1556,29 @@ fn matched_from_shared_stub(
                 break;
             }
         }
-    } else if stub.takes_site_in_x9
-        && let Some(raw_x9) = regs[9].imm.and_then(|v| u32::try_from(v).ok())
-    {
-        if let Some(prop) = text.resolve_site_name(raw_x9) {
+    } else if stub.takes_site_in_x9 {
+        let candidate = regs[9].imm.map(|v| (v as u32) as i64).or(regs[9].x26_off);
+        if let Some(raw_x9) = candidate
+            && let Some((_site_idx, prop)) = constants.resolve_site_distance(raw_x9, text)
+        {
             detail = OpDetail::PropertyKey { key: prop };
         }
     } else if stub.op_kind == IrOpKind::Builtin
-        && let Some(id) = regs[9].imm.and_then(|v| u32::try_from(v).ok())
-        && let Some(name) = constants.resolve_builtin(id)
+        && let Some(cell_or_id) = regs[9].imm.and_then(|v| u32::try_from(v).ok())
     {
-        detail = OpDetail::BuiltinName {
-            name: name.to_string(),
-        };
+        if let Some((_kind, builtin_id, opt_name)) =
+            constants.resolve_builtin_cell_number(cell_or_id)
+        {
+            detail = OpDetail::BuiltinName {
+                name: opt_name
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| format!("host_builtin#{builtin_id}")),
+            };
+        } else if let Some(name) = constants.resolve_builtin(cell_or_id) {
+            detail = OpDetail::BuiltinName {
+                name: name.to_string(),
+            };
+        }
     }
 
     let pattern_id = match (stub.op_kind, stub.speculation_form) {
@@ -2625,7 +2671,8 @@ fn step_and_match_inline(
                     {
                         consumed[idx] = true;
                         let key = constants
-                            .describe_instance_offset(x26_off, text)
+                            .resolve_site_distance(x26_off, text)
+                            .map(|(_, prop)| prop)
                             .unwrap_or_else(|| format!("site+{x26_off:#x}"));
                         return Some(MatchedOp {
                             kind: IrOpKind::PropGet,

@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod constants;
 pub mod disasm;
 pub mod error;
+pub mod host_builtins;
 pub mod runtime_entries;
 pub mod stub_keys;
 pub mod text;

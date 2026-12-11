@@ -47,3 +47,12 @@ fn instance_layout_darwin_default() {
     assert!(layout.site_caches_start > layout.method_table_end);
     assert_eq!(layout.statics_start, -(1024 * 1024 + 64 * 1024));
 }
+
+#[test]
+fn host_builtins_table_resolves_pinned_ids() {
+    assert_eq!(
+        host_builtins::merged_builtin_name(4726, true),
+        Some("ProcessEnv")
+    );
+    assert_eq!(host_builtins::merged_builtin_name(4726, false), None);
+}

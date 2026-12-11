@@ -6,6 +6,7 @@ use bun_aot_image::{
     runtime_desc::RuntimeDescription,
 };
 
+use crate::host_builtins;
 use crate::runtime_entries;
 use crate::text::{ImageTextResolver, read_u32_le, read_u64_le};
 
@@ -235,6 +236,7 @@ pub struct ConstantResolver<'a> {
     image: &'a AotImage<'a>,
     layout: InstanceLayoutInfo,
     engine_stamp: Option<u64>,
+    host_builtin_stamp_matches: bool,
     key_cell_identifiers: &'a [u8],
     builtin_cells: &'a [u8],
     global_binding_identifiers: &'a [u8],
@@ -255,12 +257,20 @@ impl<'a> ConstantResolver<'a> {
             let hi = *e.facts.get(9)? as u64;
             Some(lo | (hi << 32))
         });
+        let host_builtin_stamp_matches = runtime_desc
+            .and_then(|r| r.builtin_table.as_ref())
+            .is_none_or(|tb| {
+                tb.hash_of_builtin_tokens == host_builtins::PINNED_BUILTIN_TOKENS_HASH
+                    && tb.hash_of_table == host_builtins::PINNED_BUILTIN_TABLE_HASH
+                    && tb.hash_of_host_bindings == host_builtins::PINNED_HOST_BINDINGS_HASH
+            });
         let constants_offset = header.code.constants_offset;
         let constants_end = constants_offset.saturating_add(header.code.constants_size);
         Self {
             image,
             layout,
             engine_stamp,
+            host_builtin_stamp_matches,
             key_cell_identifiers: pt.table_bytes(ProgramTableIndex::keyCellIdentifiers),
             builtin_cells: pt.table_bytes(ProgramTableIndex::builtinCells),
             global_binding_identifiers: pt.table_bytes(ProgramTableIndex::globalBindings),
@@ -396,6 +406,9 @@ impl<'a> ConstantResolver<'a> {
         if offset == l.builtin_bindings_offset {
             return Some("instance.builtinBindings.directFunctions".to_string());
         }
+        if offset == l.builtin_bindings_offset - 8 {
+            return Some("instance.builtins.hostValues".to_string());
+        }
 
         // Inline stringCells: 4 bytes per cell.
         if offset >= l.string_cells_start && offset < l.string_cells_end {
@@ -410,10 +423,12 @@ impl<'a> ConstantResolver<'a> {
         let builtin_end = l.builtin_values_start;
         if offset >= l.builtin_cells_start && offset < builtin_end {
             let idx = ((offset - l.builtin_cells_start) / 8) as usize;
-            if let Some(id) = read_u32_le(self.builtin_cells, idx * 4)
-                && let Some(name) = runtime_entries::builtin_name(id, self.engine_stamp)
-            {
-                return Some(format!("builtinCell[{idx}] = {name}"));
+            if let Some(word) = read_u32_le(self.builtin_cells, idx * 4) {
+                let id = word & 0x00ff_ffff;
+                if let Some(name) = self.resolve_merged_builtin(id) {
+                    return Some(format!("builtinCell[{idx}] = {name}"));
+                }
+                return Some(format!("builtinCell[{idx}] (host_builtin#{id})"));
             }
             return Some(format!("builtinCell[{idx}]"));
         }
@@ -495,6 +510,64 @@ impl<'a> ConstantResolver<'a> {
     /// Resolves a builtin index via `runtime_entries::builtin_name`.
     pub fn resolve_builtin(&self, id: u32) -> Option<&'static str> {
         runtime_entries::builtin_name(id, self.engine_stamp)
+    }
+
+    /// Returns whether the image `BUNAOTTB` hashes match the pinned format-5 host builtin table.
+    pub fn host_builtin_stamp_matches(&self) -> bool {
+        self.host_builtin_stamp_matches
+    }
+
+    /// Resolves a merged `BuiltinId` (`AOTBuiltinTableRealm.h`) when `BUNAOTTB` matches the pinned build.
+    pub fn resolve_merged_builtin(&self, builtin_id: u32) -> Option<&'static str> {
+        host_builtins::merged_builtin_name(builtin_id, self.host_builtin_stamp_matches)
+    }
+
+    /// Decodes a packed `BuiltinCellKey` word (`(kind << 24) | builtin_id`) into `(kind, builtin_id, name)`.
+    pub fn resolve_encoded_builtin_key(&self, encoded: u32) -> (u8, u32, Option<&'static str>) {
+        let kind = (encoded >> 24) as u8;
+        let builtin_id = encoded & 0x00ff_ffff;
+        let name = self.resolve_merged_builtin(builtin_id);
+        (kind, builtin_id, name)
+    }
+
+    /// Resolves an index into `ProgramTableIndex::builtinCells` (used with `hostValues[cell_num]` and
+    /// `builtinCells[cell_num]`) to `(kind, builtin_id, name)`.
+    pub fn resolve_builtin_cell_number(
+        &self,
+        cell_num: u32,
+    ) -> Option<(u8, u32, Option<&'static str>)> {
+        let off = (cell_num as usize).checked_mul(4)?;
+        let encoded = read_u32_le(self.builtin_cells, off)?;
+        Some(self.resolve_encoded_builtin_key(encoded))
+    }
+
+    /// Converts an `Instance`-relative `IndicesOfSiteAnswers` distance (`offsetOfIndicesOfSiteAnswers + 2 * site`)
+    /// or `SiteCaches` offset (`offsetOfSiteCaches + 16 * site`) passed in `x9` into `(site_index, property_name)`.
+    pub fn resolve_site_distance(
+        &self,
+        raw_x9: i64,
+        text: &ImageTextResolver<'_>,
+    ) -> Option<(u32, String)> {
+        let l = &self.layout;
+        let site_idx = if raw_x9 >= l.site_answer_indices_start
+            && raw_x9 < l.site_answer_indices_end
+            && (raw_x9 - l.site_answer_indices_start) % 2 == 0
+        {
+            ((raw_x9 - l.site_answer_indices_start) / 2) as u32
+        } else if raw_x9 >= l.site_caches_start && raw_x9 < l.site_caches_end {
+            ((raw_x9 - l.site_caches_start) / 16) as u32
+        } else if raw_x9 >= 0 {
+            let num_sites = ((l.site_answer_indices_end - l.site_answer_indices_start) / 2).max(0);
+            if raw_x9 < num_sites {
+                raw_x9 as u32
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        };
+        text.resolve_site_name(site_idx)
+            .map(|name| (site_idx, name))
     }
 }
 

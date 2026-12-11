@@ -94,6 +94,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bun-aot-image",
+ "bun-aot-lift",
+ "bun-aot-patterns",
  "bun-aot-symbols",
  "clap",
  "clap_complete",
@@ -113,6 +115,21 @@ dependencies = [
  "serde",
  "thiserror",
  "tracing",
+]
+
+[[package]]
+name = "bun-aot-lift"
+version = "0.1.0"
+dependencies = [
+ "bun-aot-image",
+ "bun-aot-patterns",
+ "bun-aot-symbols",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "yaxpeax-arch",
+ "yaxpeax-arm",
 ]
 
 [[package]]
