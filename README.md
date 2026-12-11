@@ -14,6 +14,8 @@ Subcommands:
 
 ```zsh
 bun-aot-decompile inspect <executable> [--json] [--emit-stored-strings-jsonl <path>]
+bun-aot-decompile disasm <executable> [--function <name|index|addr>] [--stats] [--json]
+bun-aot-decompile decompile <executable> --out <dir> [--function <name|index|addr>] [--eval-source <path>] [--json]
 bun-aot-decompile completions <shell>
 ```
 
@@ -33,9 +35,17 @@ bun-aot-decompile completions fish | source
 ## Scope and Layout
 
 - `crates/image` — Memory-mapped Mach-O, ELF, and PE container extraction, standalone graph parsing, format-5 `ImageHeader` (27 sections), `ProgramTables` (`CYPD`, 103 tables), `BUNAOT*` runtime descriptions, and full `ImageText` / `CodedTexts` string decoding.
+- `crates/symbols` — Parallel `FunctionCatalog` construction, constant-pool and immediate `JSValue`/string/identifier/site-distance resolution, `BUNAOTRT` runtime entries, `StubFamily` / host builtin resolution, and `yaxpeax-arm` AArch64 disassembly (`disasm`).
+- `crates/patterns` — Emitter-backed AArch64 machine-code pattern table keyed by WebKit AOT `IrOpKind`, plus held-out corpus evaluation (`bun-aot-patterns`).
+- `crates/lift` — Structured per-function CFG and value/property/call IR recovery with explicit `proven` vs `inferred` vs verbatim `UnrecognizedAsm` emission (`decompile`).
 - `crates/cli` — `bun-aot-decompile` binary entrypoint (`clap` derive + `clap_complete`).
-- `docs/provenance.md` — Pinned upstream commits (`oven-sh/WebKit` and `oven-sh/bun`), local reference compiler build commands, format-5 binary layout specifications, wall-clock timings, and format-5 verification measurements.
+- `corpus/` — Reference corpus programs (`train` and `held_out` suites plus upstream `test/aot` fixtures) and manifest builder.
+- `docs/provenance.md` — Pinned upstream commits (`oven-sh/WebKit` and `oven-sh/bun`), local reference compiler build commands, format-5 binary layout specifications, wall-clock timings, and ground-truth evaluation measurements.
 - `out/` (gitignored) — Local upstream checkouts, compiled ground-truth samples, and verification outputs.
+
+## Performance and Scaling
+
+Input binaries are memory-mapped read-only via `memmap2` without copying full images or sections. Per-function decoding, pattern matching, CFG lifting, and pseudo-JavaScript formatting run lock-free across `rayon` workers with bounded-batch streaming `BufWriter` chunk flushes, yielding `O(F * log F + S)` one-time table initialization and `O(F * I_bar)` total lifting work (`O(F * I_bar / P)` wall time across `P` cores) with `O(F_meta + P * I_max)` bounded peak RSS.
 
 ## Constraints
 
