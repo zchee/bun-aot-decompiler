@@ -19,3 +19,9 @@ target
 
 # rustc will dump stack traces when hitting an internal compiler error to PWD
 rustc-ice-*.txt
+
+# Local research artifacts, upstream source checkouts, and target binaries (never commit)
+/out/
+.env
+.env.*
+.DS_Store
