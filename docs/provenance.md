@@ -82,13 +82,23 @@ To keep all other Homebrew tools while avoiding the broken `ccache` binary, a sc
 - Output: `out/vendor/bun/build/debug-local/bun-debug`
 - Revision check: `1.4.6-debug+7b6f74994` `[measured on binary: out/vendor/bun/build/debug-local/bun-debug --revision]`
 
+### `release-local` Reference Builds (`checks = 0`)
+
+- `testaot` build (`env -u CI PATH="$CLEAN_PATH" BUN_WEBKIT_PATH=.../out/vendor/WebKit bun run build:release:local --target=testaot`):
+  - `START=2026-12-11T01:05:17Z` `END=2026-12-11T01:09:46Z` `WALL_SECONDS=269` `EXIT=0`
+  - Output: `out/vendor/bun/build/release-local/testaot`
+- `bun` build (`env -u CI PATH="$CLEAN_PATH" BUN_WEBKIT_PATH=.../out/vendor/WebKit bun run build:release:local`):
+  - `START=2026-12-11T01:09:54Z` `END=2026-12-11T01:14:39Z` `WALL_SECONDS=285` `EXIT=0`
+  - Output: `out/vendor/bun/build/release-local/bun` (`1.4.6-canary.1+7b6f74994`)
+- Release sample (`out/vendor/bun/build/release-local/bun build --compile --aot out/gate/sample.js --outfile out/gate/sample-aot-release --aot-out=out/gate/sample.ir`): `START=2026-12-11T01:14:51Z END=2026-12-11T01:14:51Z WALL_SECONDS=0 EXIT=0` (`standard:world:126`, `BUNAOT01` @ `143130624`, `formatVersion = 5`, `6,541` JSONL stored-string lines).
+
 ## Format-5 Binary Layout Specifications
 
 - **`ImageHeader` sections**: At `dc3a5b47`, `FOR_EACH_AOT_IMAGE_SECTION` defines **27** `SectionRange` entries (`0..26`, `ProgramTables = 22`, `SlotHandlers = 26`) spanning header bytes `+112..+328`. Offset `+328` begins `ImageCounts counts` (`uint32_t functions`, `uint32_t maxRegExpOutputSize`), not a 28th section `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/image/AOTImageFormat.h:122-173,230,247]`. The 28th section (`ImageSection::InlinedStrings`) was introduced in format 6 (`acc4eda2`), growing `ImageHeader` from `576` to `584` bytes `[read in source: oven-sh/WebKit@acc4eda23f Source/JavaScriptCore/aot/image/AOTImageFormat.h:150,157,248]`.
 - **`RecordedOptions` (`+80`, 16 bytes)**: `admittedCode` is a single `uint8_t` at `+92`, and `imageForm` (`0 = Absolute`, `1 = PositionIndependent`) is a single `uint8_t` at `+93` `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/support/AOTCompileOptions.h:71-81]`.
 - **`BUNAOTTB` & `BUNAOTRT` (`__TEXT,__bun_aot`)**:
-  - `BUNAOTTB` (24 bytes: `magic`, `size`, `hashOfBuiltinTokens`, `hashOfTable`, `hashOfHostBindings`) measures `0x713a592c / 0xde8d02ff / 0x405578ee` on `sample-aot` (`debug-local`) `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/image/AOTRuntimeDescription.h:40-49]`, `[measured on binary: out/gate/sample-aot]`.
-  - `BUNAOTRT` spans 4,640 bytes (32-byte header + `1,152 * uint32_t` runtime facts) `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/image/AOTRuntimeDescription.h:20-38]`.
+  - `BUNAOTTB` (24 bytes: `magic`, `size`, `hashOfBuiltinTokens`, `hashOfTable`, `hashOfHostBindings`) measures `0x713a592c / 0xde8d02ff / 0x405578ee` on `sample-aot` (`debug-local`) and `0x713a592c / 0xde8d02ff / 0x559a5da6` on `sample-aot-release` (`release-local`) `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/image/AOTRuntimeDescription.h:40-49]`, `[measured on binary: bun-aot-decompile inspect out/gate/sample-aot{,-release} --json]`.
+  - `BUNAOTRT` (4,640 bytes: 32-byte header + `1,152 * uint32_t` facts) matches across `1,102` of `1,152` facts between `debug-local` (`checks = 3`) and `release-local` (`checks = 0`), with the `50` differing facts being C++ struct offsets shifted under `ASSERT_ENABLED=1` and AddressSanitizer `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/image/AOTRuntimeDescription.h:20-38]`, `[measured on binary: bun-aot-decompile inspect out/gate/sample-aot{,-release} --json]`.
 - **Site-cache `x9` distance & host built-in indirection**:
   - Property site stubs (`ReadAtSite*`, `PutById*`, `CallMethodAtSite`) receive `x9 = offsetOfIndicesOfSiteAnswers + 2 * site_index` (`uint16_t` stride), from which `ConstantResolver::resolve_site_distance` subtracts `InstanceLayout::image_names_of_sites_by_distance` before dividing by 2 `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/runtime/AOTInstanceLayout.h:104-105; Source/JavaScriptCore/aot/stubs/AOTStubsPropertySiteCaches.cpp:786-808]`.
   - Host built-ins load via `Instance::builtins.hostValues` indexing `ProgramTableIndex::builtinCells` (`(kind << 24) | builtin_id`) `[read in source: oven-sh/WebKit@dc3a5b4749 Source/JavaScriptCore/aot/runtime/AOTInstanceLayout.h]`.
